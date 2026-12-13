@@ -3,41 +3,47 @@
 import re
 from collections import defaultdict
 
-from .models import Observation
+from .models import Observation, known
 
 GLOBAL = re.compile(
     r"(CVE)-[0-9]{4}-[0-9]{4,}|(GHSA)-[23456789cfghjmpqrvwx]{4}"
     r"(?:-[23456789cfghjmpqrvwx]{4}){2}|(PKSA)(?:-[a-z0-9]{4}){3}",
     re.ASCII | re.IGNORECASE,
 )
-PLACEHOLDERS = {"", "-", "n/a", "none", "null", "unknown"}
-type Token = tuple[str, str]
-
-
-def usable(text):
-    return text is not None and text.strip().lower() not in PLACEHOLDERS
+# Namespace, issuing authority (empty for global or unspecified), value.
+type Token = tuple[str, str, str]
 
 
 def tokens(row: Observation) -> frozenset[Token]:
-    """Opaque remote IDs are local to a named source and never bridge aliases."""
+    """Use the declared field, never an equality test against another ID."""
     keys = set()
-    for value in row.identifiers:
-        if usable(value):
-            if GLOBAL.fullmatch(value):
-                keys.add((value.split("-")[0].upper(), value.upper()))
-            elif row.tool == "composer" and value == row.cve:
-                keys.add(("composer:cve", value))
-            else:
-                keys.add((row.tool, value))
+    authority = known(row.authority) or ""
+
+    def add(namespace, value):
+        if known(value) is None:
+            return
+        if GLOBAL.fullmatch(value):
+            keys.add((value.partition("-")[0].upper(), "", value.upper()))
+        elif namespace:
+            keys.add((namespace, authority, value))
+
+    if row.tool == "composer" and (row.advisory_id is not None or row.cve is not None):
+        add("composer", row.advisory_id)
+        add("composer:cve", row.cve)
+        # Additional untyped aliases can only supply globally recognizable IDs.
+        for value in row.identifiers:
+            add(None, value)
+    else:
+        for value in row.identifiers:
+            add(row.tool, value)
 
     local = set()
     for source in row.sources:
-        value = source.remote_id
-        if usable(value):
-            if GLOBAL.fullmatch(value):
-                keys.add((value.split("-")[0].upper(), value.upper()))
-            elif usable(source.name):
-                local.add(("source:" + source.name, value))
+        value = known(source.remote_id)
+        if value and GLOBAL.fullmatch(value):
+            add(None, value)
+        elif value and known(source.name):
+            local.add(("source", source.name, value))
     if not keys and len(local) == 1:
         return frozenset(local)
     return frozenset(keys)
@@ -48,7 +54,6 @@ def components(rows: list[Observation]):
     parents = list(range(len(rows)))
     sizes = [1] * len(rows)
     seen = {}
-    signatures = []
 
     def root(index):
         while parents[index] != index:
@@ -57,15 +62,13 @@ def components(rows: list[Observation]):
         return index
 
     for index, row in enumerate(rows):
-        signature = tokens(row)
-        signatures.append(signature)
-        if not usable(row.package) or not usable(row.ecosystem):
+        if not known(row.package) or not known(row.ecosystem):
             continue
         category = "lang-pkgs" if row.tool == "composer" else row.trivy_class
-        constraint = row.affected_versions if not usable(row.installed_version) else None
-        scope = (row.project, row.ecosystem, category, row.package,
-                 row.installed_version, constraint)
-        for token in signature:
+        version = known(row.installed_version)
+        constraint = None if version else known(row.affected_versions)
+        scope = (row.project, row.ecosystem, category, row.package, version, constraint)
+        for token in tokens(row):
             previous = seen.setdefault((scope, token), index)
             a, b = root(index), root(previous)
             if a != b:
@@ -74,17 +77,23 @@ def components(rows: list[Observation]):
                 parents[b] = a
                 sizes[a] += sizes[b]
 
+    # Release the index before building the export. Singletons need no conflict pass.
+    del seen, sizes
     groups = defaultdict(list)
-    for index in range(len(rows)):
-        groups[root(index)].append(index)
+    for index, row in enumerate(rows):
+        groups[root(index)].append(row)
+    del parents
 
-    for indices in groups.values():
-        aliases = {key for i in indices for key in signatures[i]}
-        if len(aliases) == len({namespace for namespace, _ in aliases}):
-            yield [rows[i] for i in indices]
+    for group in groups.values():
+        if len(group) == 1:
+            yield group
+            continue
+        exact = defaultdict(list)
+        for row in group:
+            exact[tokens(row)].append(row)
+        aliases = {key for signature in exact for key in signature}
+        if len(aliases) == len({namespace for namespace, _, _ in aliases}):
+            yield group
         else:
-            # Resolving conflicts greedily would make results order-dependent.
-            exact = defaultdict(list)
-            for i in indices:
-                exact[signatures[i]].append(rows[i])
+            # Contradictory values or issuers must not connect via another alias.
             yield from exact.values()

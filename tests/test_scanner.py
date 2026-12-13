@@ -123,6 +123,7 @@ class InputTests(unittest.TestCase):
                 source.write_text(raw, encoding="utf-8")
             result = self.cli(source)
             self.assertEqual(result.returncode, 2)
-            self.assertIn(str(source), result.stderr)
+            self.assertIn("report 2", result.stderr)
+            self.assertNotIn(str(source), result.stderr)
             self.assertNotIn("Traceback", result.stderr)
             self.assertFalse(self.path.exists())

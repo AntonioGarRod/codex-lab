@@ -119,7 +119,7 @@ class IntegrityTests(unittest.TestCase):
         rows = self.read({"Results": [result(vulnerability("B"), vulnerability("A")),
                                       result(vulnerability("A"), target="other")]})
         self.assertEqual(analyze(rows), analyze(rows[::-1]))
-        self.assertEqual(analyze(rows)["schema_version"], 1)
+        self.assertEqual(analyze(rows)["schema_version"], 2)
 
     def test_opaque_ids(self):
         for a, b in (("ß", "SS"), ("x", "X"), ("N/A", "N/A")):

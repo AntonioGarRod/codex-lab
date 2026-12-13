@@ -3,6 +3,16 @@
 from dataclasses import dataclass
 
 
+PLACEHOLDERS = {"", "-", "n/a", "none", "null", "unknown"}
+
+
+def known(text: str | None) -> str | None:
+    """Keep known text literal. Only the marker check ignores case and padding."""
+    if text is None or text.strip().lower() in PLACEHOLDERS:
+        return None
+    return text
+
+
 @dataclass(frozen=True, slots=True)
 class Limits:
     input_bytes: int = 16 * 1024 * 1024
@@ -36,6 +46,7 @@ class Observation:
     advisory_id: str | None = None
     cve: str | None = None
     details_json: str = "{}"
+    authority: str | None = None
 
     def __post_init__(self):
         # Detach caller-owned sequences, including those passed via replace().

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.1.2 — Unreleased candidate
+
+- Preserve separate Composer advisoryId and cve identities. Qualify opaque
+  identifiers with their declared issuer and split contradictory bridges.
+- Check auxiliary sections for misplaced records. Preserve exact decimal
+  evidence subject to precision, exponent and length limits.
+- Normalize unknown markers for matching and target counts. Keep raw values
+  and expose severity quality even when a group has a known severity.
+- Reduce memory for summaries and exports. Bound diagnostics, identify
+  inputs by position and distinguish cleanup failures after publication.
+- Pin verified action commits and test Python 3.12, 3.13 and 3.14 in CI.
+  Local validation covered 3.12.14 and 3.13.5. Remote CI is pending.
+
+### Breaking changes
+
+JSON schema 2 adds nullable authority to identity tokens, authority and
+severity_status to observations and severity_quality to the report. Source
+fallback uses namespace `source` with a separate authority. Finding fields
+may now be null for unknown markers. Counts may change. Rebuild historical
+baselines from source reports. See the [migration guide](docs/architecture.md#migration-from-schema-1).
+
+The CLI adds a severity quality line. Handled errors omit paths and use
+one-based input positions. Code 2 after successful linking explicitly states
+that the destination was published. Review stricter auxiliary and numeric
+input profiles before upgrading.
+
 ## 0.1.1 — Unreleased candidate
 
 - Reject duplicate JSON keys, partial reports and unsupported schema shapes.

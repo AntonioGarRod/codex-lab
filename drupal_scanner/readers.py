@@ -1,12 +1,12 @@
 """Strict offline adapters for Composer Audit and Trivy JSON."""
 
 import json
-import math
 import os
 import stat
 from dataclasses import dataclass
 
-from .models import Limits, Observation, Source
+from .json_values import decimal, encode, integer
+from .models import Limits, Observation, Source, known
 
 
 @dataclass
@@ -50,8 +50,6 @@ class Budget:
             if len(value) > self.limits.field_length:
                 raise ValueError("field length limit exceeded")
             value.encode("utf-8")  # Reject unpaired surrogate escapes.
-        elif isinstance(value, float) and not math.isfinite(value):
-            raise ValueError("non-finite JSON number")
 
 
 def field(record, key):
@@ -70,9 +68,8 @@ def records(value, name):
 
 
 def check_keys(record, supported):
-    unknown = record.keys() - supported
-    if unknown:
-        raise ValueError(f"unsupported field {min(unknown)}")
+    if not record.keys() <= supported:
+        raise ValueError("unsupported field")
 
 
 COMPOSER_FIELDS = {"advisoryId", "cve", "sources", "installedVersion", "severity",
@@ -91,14 +88,22 @@ TRIVY_DETAILS = {
 def details(item, normalized, extras):
     check_keys(item, normalized | extras)
     properties = {key: value for key, value in item.items() if key in extras}
-    return json.dumps(properties, sort_keys=True, ensure_ascii=False)
+    return "".join(encode(properties)) if properties else "{}"
 
 
 def composer(data, project, path):
     check_keys(data, {"advisories", "abandoned", "ignored-advisories"})
     if data.get("ignored-advisories", []) not in ([], {}):
         raise ValueError("unsupported nonempty ignored-advisories")
-    if not isinstance(data.get("abandoned", []), (list, dict)):
+    abandoned = data.get("abandoned", [])
+    if isinstance(abandoned, dict):
+        valid = not ({"advisoryId", "cve", "VulnerabilityID"} & abandoned.keys()) and all(
+            name.strip() and (replacement is None or isinstance(replacement, str))
+            for name, replacement in abandoned.items())
+    else:
+        valid = isinstance(abandoned, list) and all(
+            isinstance(name, str) and name.strip() for name in abandoned)
+    if not valid:
         raise ValueError("invalid Composer abandoned section")
     groups = data["advisories"]
     if groups == []:
@@ -108,7 +113,7 @@ def composer(data, project, path):
     for package, entries in groups.items():
         if not package.strip():
             raise ValueError("empty package name")
-        for item in records(entries, package):
+        for item in records(entries, "Composer advisories"):
             extra = details(item, COMPOSER_FIELDS, COMPOSER_DETAILS)
             title = field(item, "title")
             name = field(item, "packageName")
@@ -133,7 +138,16 @@ def composer(data, project, path):
                 fixed_versions=field(item, "fixedVersions"), ecosystem="composer",
                 details_json=extra, sources=tuple(sorted(sources, key=repr)),
                 advisory_id=advisory, cve=cve,
+                authority=field(item, "composerRepository"),
             )
+
+
+def check_inventory(item):
+    # Inspect record boundaries only. Free-form nested metadata may mention IDs.
+    if ("VulnerabilityID" in item or "advisoryId" in item
+            or item.get("Vulnerabilities") not in (None, [])
+            or ("PkgName" in item and "FixedVersion" in item)):
+        raise ValueError("misplaced vulnerability record in Trivy auxiliary section")
 
 
 def trivy(data, project, path):
@@ -141,6 +155,8 @@ def trivy(data, project, path):
                       "ArtifactID", "CreatedAt", "Metadata", "ReportID", "BOM"})
     if not isinstance(data.get("Metadata", {}), dict):
         raise ValueError("invalid Trivy Metadata")
+    if data.get("BOM") is not None and not isinstance(data["BOM"], dict):
+        raise ValueError("invalid Trivy BOM")
     for key in ("ArtifactName", "ArtifactType", "ArtifactID", "CreatedAt", "ReportID"):
         field(data, key)
     version = data.get("SchemaVersion", 2)
@@ -157,16 +173,25 @@ def trivy(data, project, path):
             raise ValueError("unsupported Trivy package class")
         for key in ("Packages", "Misconfigurations", "Secrets", "Licenses", "CustomResources"):
             if result.get(key) is not None:
-                records(result[key], key)
+                for item in records(result[key], key):
+                    check_inventory(item)
+        summary = result.get("MisconfSummary")
+        if summary is not None:
+            if not isinstance(summary, dict):
+                raise ValueError("invalid Trivy MisconfSummary")
+            check_inventory(summary)
         if result.get("ExperimentalModifiedFindings") not in (None, []):
             raise ValueError("unsupported modified findings")
         entries = result.get("Vulnerabilities")
         if entries is None:
-            if not (target and kind and category in {"lang-pkgs", "os-pkgs"}):
+            if not (known(target) and known(kind) and category):
                 raise ValueError("incomplete or unsupported Trivy result")
             continue
         for item in records(entries, "Vulnerabilities"):
             extra = details(item, TRIVY_FIELDS, TRIVY_DETAILS)
+            provider = item.get("DataSource")
+            if provider is not None and not isinstance(provider, dict):
+                raise ValueError("invalid Trivy DataSource")
             identifier = field(item, "VulnerabilityID")
             package = field(item, "PkgName")
             if not (identifier or package):
@@ -179,6 +204,7 @@ def trivy(data, project, path):
                 fixed_versions=field(item, "FixedVersion"),
                 details_json=extra, target=target, ecosystem=kind,
                 trivy_type=kind, trivy_class=category,
+                authority=field(provider or {}, "ID"),
             )
 
 
@@ -189,13 +215,13 @@ def unique_object(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"duplicate JSON key {key!r}")
+            raise ValueError("duplicate JSON key")
         result[key] = value
     return result
 
 
 def reject_constant(value):
-    raise ValueError(f"invalid JSON constant {value}")
+    raise ValueError("invalid JSON constant")
 
 
 def read_report(project, path, budget=None):
@@ -206,6 +232,7 @@ def read_report(project, path, budget=None):
         budget.validate(project)
         budget.validate(str(path))
         data = json.loads(budget.read(path), parse_constant=reject_constant,
+                          parse_float=decimal, parse_int=integer,
                           object_pairs_hook=unique_object)
         budget.validate(data)
         matches = [reader for key, reader in READERS.items()
@@ -219,5 +246,9 @@ def read_report(project, path, budget=None):
                 raise ValueError("observation limit exceeded")
             rows.append(row)
         return rows
-    except (ValueError, RecursionError) as error:
-        raise ValueError(f"{path}: {error}") from error
+    except UnicodeError as error:
+        raise ValueError("invalid Unicode in input") from error
+    except RecursionError as error:
+        raise ValueError("JSON depth limit exceeded") from error
+    except json.JSONDecodeError as error:
+        raise ValueError(f"invalid JSON at line {error.lineno}, column {error.colno}") from error
