@@ -1,6 +1,6 @@
 # Drupal Security Scanner · codex-lab
 
-Version 0.1.2 is a candidate for final review. It summarizes existing
+Version 0.1.3 is a candidate for targeted review. It summarizes existing
 Composer Audit and Trivy JSON for Drupal projects offline. It neither runs
 scanners nor looks up advisories. The accepted profiles have synthetic test
 coverage only. Official producer compatibility remains unverified.

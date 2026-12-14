@@ -142,11 +142,14 @@ def composer(data, project, path):
             )
 
 
-def check_inventory(item):
+def check_inventory(item, section):
     # Inspect record boundaries only. Free-form nested metadata may mention IDs.
+    package_evidence = (section == "Packages" and "PkgName" in item
+                        and "InstalledVersion" in item and ("CVSS" in item or "CweIDs" in item))
     if ("VulnerabilityID" in item or "advisoryId" in item
             or item.get("Vulnerabilities") not in (None, [])
-            or ("PkgName" in item and "FixedVersion" in item)):
+            or ("PkgName" in item and "FixedVersion" in item)
+            or package_evidence):
         raise ValueError("misplaced vulnerability record in Trivy auxiliary section")
 
 
@@ -174,12 +177,12 @@ def trivy(data, project, path):
         for key in ("Packages", "Misconfigurations", "Secrets", "Licenses", "CustomResources"):
             if result.get(key) is not None:
                 for item in records(result[key], key):
-                    check_inventory(item)
+                    check_inventory(item, key)
         summary = result.get("MisconfSummary")
         if summary is not None:
             if not isinstance(summary, dict):
                 raise ValueError("invalid Trivy MisconfSummary")
-            check_inventory(summary)
+            check_inventory(summary, "MisconfSummary")
         if result.get("ExperimentalModifiedFindings") not in (None, []):
             raise ValueError("unsupported modified findings")
         entries = result.get("Vulnerabilities")

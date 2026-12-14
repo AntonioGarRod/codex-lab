@@ -1,15 +1,41 @@
 # Roadmap
 
-## 0.1.2 final review
+## 0.1.3 targeted verification
+
+The final review of `8f0e39af19149851aaedce87b81b6a546b3e3d8d` found
+two issues. The candidate keeps JSON schema 2 and the same matching rules.
+
+- **FINAL-001 fixed.** Four of the eleven placement cases previously
+  succeeded while dropping a critical record. The reader now rejects
+  direct `Packages` entries with `PkgName`, `InstalledVersion` and either
+  `CVSS` or `CweIDs`. The CLI exits with code 2 before publication, including
+  when a valid LOW finding is present. The other seven outcomes are unchanged.
+  Run `python3.12 -B -m unittest -v tests.test_review -k test_inventory_`
+  for the five new tests, including separate evidence and late failure cases.
+- **FINAL-002 accepted operational risk.** Under a 192 MiB address space
+  limit, CPython 3.12.14 sometimes printed a generator cleanup traceback
+  containing an installation path during memory exhaustion. The reviewed
+  runs exited with code 2 and left no export. Restrict access to stderr and
+  enforce [external resource limits](../SECURITY.md#resource-policy).
+
+CPython 3.12.14 and 3.13.5 each passed all 91 repository tests, the 22
+original external checks and the eleven placement cases. Official Composer
+and Trivy compatibility remains unverified. Check the
+[current PR jobs](https://github.com/AntonioGarRod/codex-lab/pull/1/checks)
+against the candidate commit during independent verification.
+
+## 0.1.2 review history
 
 The findings below refer to the second independent review of
-`ebf6f2c6c0eb2b0271d900e1e250aa51210cad5f`. The candidate targets
-`feature/drupal-security-scanner-v0.1.1`. Its package version is 0.1.2.
+`ebf6f2c6c0eb2b0271d900e1e250aa51210cad5f`. The 0.1.2 commit `8f0e39a`
+passed all six GitHub Actions jobs for Python 3.12, 3.13 and 3.14 on
+[push](https://github.com/AntonioGarRod/codex-lab/actions/runs/49153428836)
+and [pull request](https://github.com/AntonioGarRod/codex-lab/actions/runs/49153433108).
 
 | Finding | Change | Local evidence and remaining work |
 |---|---|---|
 | DSS-001 | Keep opaque Composer fields independent | All 36 pairs, equal IDs and transitive conflicts pass |
-| DSS-002 | Validate abandoned packages and Trivy record boundaries | Misplaced records fail, legitimate synthetic metadata passes. Validate producer samples separately |
+| DSS-002 | Validate abandoned packages and Trivy record boundaries | The original cases passed. FINAL-001 covers an additional case without an ID |
 | DSS-003 | Qualify opaque keys with declared issuers | Same, different, missing and contradictory issuers tested. Issuer authenticity remains external |
 | DSS-004 | Parse bounded decimals and emit exact JSON numbers | Exact large and tiny values round-trip. Out-of-profile numbers fail |
 | DSS-005 | Normalize unknown scope values and count each unlocated observation | Unknown markers, ranges, known targets and raw evidence tested |
@@ -18,7 +44,7 @@ The findings below refer to the second independent review of
 | DSS-008 | Distinguish errors before and after the link | Injected faults and concurrent publication tested. Remove orphan temporary names only after inspection |
 | DSS-009 | Redact diagnostics and cap handled errors at 1,024 bytes | Duplicate keys, malformed arguments and file errors tested |
 | DSS-010 | Pin checkout v4 and setup-python v5 to full SHAs | Official tag targets and GitHub commit verification checked. Review pins before updating |
-| DSS-011 | Run a Python 3.12, 3.13 and 3.14 CI matrix | 3.12.14 and 3.13.5 passed locally. Remote CI and 3.14 results pending |
+| DSS-011 | Run a Python 3.12, 3.13 and 3.14 CI matrix | 3.12.14 and 3.13.5 passed locally. All three versions passed in CI |
 
 ## Validation record
 
@@ -37,8 +63,8 @@ the independent cases alongside the existing test modules. They include
 ### Reproducing the 22 independent checks
 
 Run `python3.12 -B -m unittest -v tests.test_review` from the repository root.
-The 33 tests include the 15 business and seven filesystem cases from the
-review. The original standalone runners are external. The repository builds
+The original 33 review tests include the 15 business and seven filesystem
+cases. The standalone runners are external. The repository builds
 synthetic inputs in the test methods using helpers in `tests/test_integrity.py`.
 Eighteen cases retain their names. Four are covered by expanded cases.
 
@@ -61,7 +87,7 @@ new export or temporary file. The post-link case retains its complete export.
 
 ## Outstanding verification
 
-- Run the pinned workflow on GitHub and inspect all three interpreter jobs.
+- Independently verify the FINAL-001 fix and its inventory and license controls.
 - Validate the documented profiles against authorized, sanitized producer
   examples before claiming compatibility with any official release.
 - Measure deployment-specific memory and disk use with representative

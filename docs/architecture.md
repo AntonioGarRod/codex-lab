@@ -21,6 +21,7 @@ establish official compatibility with any Composer or Trivy release.
 | Trivy result | Explicit vulnerability array, including empty. Absent or null array only with known target, type and package class | Incomplete implicit empty results, entries without both package and ID information |
 | Trivy vulnerability | At least one of `PkgName`, `VulnerabilityID`. Optional `DataSource` object or null | Non-object records, malformed text fields or provider IDs |
 | Trivy inventories | Arrays of objects or null for Packages, Secrets, Misconfigurations, Licenses and CustomResources | Direct vulnerability identifiers, nonempty embedded Vulnerabilities or PkgName with FixedVersion at a record boundary |
+| Trivy `Packages` only | Ordinary inventory entries, including nested free-form metadata | An entry with direct keys `PkgName`, `InstalledVersion` and either `CVSS` or `CweIDs`, even without `VulnerabilityID` |
 | Other metadata | Metadata object, optional BOM and MisconfSummary objects or null | Invalid container types, misplaced records in MisconfSummary |
 
 Trivy package classes are `lang-pkgs` and `os-pkgs`. Missing class is

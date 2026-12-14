@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.3 — Unreleased candidate
+
+- Fix FINAL-001. Reject a Trivy `Packages` entry containing `PkgName`,
+  `InstalledVersion` and either `CVSS` or `CweIDs` at the same level.
+  The CLI exits with code 2 before publication, even when other findings
+  are valid. Nested metadata and license severity remain supported.
+- Keep JSON schema 2 and the existing identity rules.
+
 ## 0.1.2 — Unreleased candidate
 
 - Preserve separate Composer advisoryId and cve identities. Qualify opaque
@@ -11,7 +19,7 @@
 - Reduce memory for summaries and exports. Bound diagnostics, identify
   inputs by position and distinguish cleanup failures after publication.
 - Pin verified action commits and test Python 3.12, 3.13 and 3.14 in CI.
-  Local validation covered 3.12.14 and 3.13.5. Remote CI is pending.
+  Local validation covered 3.12.14 and 3.13.5. All six push and PR jobs passed.
 
 ### Breaking changes
 

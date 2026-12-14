@@ -1,4 +1,4 @@
-"""Regression cases from the independent review of ebf6f2c."""
+"""Regression cases from the independent reviews of ebf6f2c and 8f0e39a."""
 import errno
 import itertools
 import json
@@ -21,6 +21,9 @@ from tests.test_integrity import composer, result, vulnerability
 CVE = "CVE-2099-1111"
 GHSA = "GHSA-2345-6789-cfgh"
 PKSA = "PKSA-1234-abcd-efgh"
+NO_ID = {"PkgName": "synthetic/pkg", "InstalledVersion": "1.0", "Severity": "CRITICAL",
+         "CweIDs": ["CWE-79"], "CVSS": {"synthetic": {"V3Score": 9.1}}}
+LOW = dict(vulnerability(version="2"), PkgName="synthetic/other")
 
 
 def trivy(*results):
@@ -180,6 +183,63 @@ class ReviewTests(unittest.TestCase):
         doc["Metadata"] = {"example": {"VulnerabilityID": "literal"}}
         self.assertFalse(self.read(doc))
         self.assertFalse(self.read({"advisories": [], "abandoned": {"p": "replacement"}}))
+
+    def test_inventory_misplaced_without_id(self):
+        context = dict(Target="composer.lock", Type="composer", Class="lang-pkgs")
+        for label, fields in (("omitted", {}), ("null", {"Vulnerabilities": None}),
+                              ("empty", {"Vulnerabilities": []}),
+                              ("mixed", {"Vulnerabilities": [LOW]})):
+            with self.subTest(section=label):
+                self.out = self.root / label
+                self.write(trivy(dict(context, Packages=[NO_ID], **fields)))
+                proc = self.cli()
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn(b"misplaced vulnerability", proc.stderr)
+                self.assertFalse(proc.stdout)
+                self.assertFalse(self.out.exists())
+                self.assertFalse(list(self.root.glob(".dss-*")))
+
+    def test_inventory_evidence(self):
+        package = {"PkgName": "synthetic/pkg", "InstalledVersion": "1.0"}
+        for key in ("CVSS", "CweIDs"):
+            item = {**package, key: NO_ID[key]}
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "misplaced"):
+                self.read(trivy(dict(result(), Packages=[item])))
+        for extra in ({"VulnerabilityID": "CVE-2099-1112"}, {"FixedVersion": "2.0"}):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "misplaced"):
+                self.read(trivy(dict(result(), Packages=[dict(NO_ID, **extra)])))
+
+    def test_inventory_correct_placement(self):
+        for entries in ([NO_ID], [NO_ID, LOW]):
+            with self.subTest(count=len(entries)):
+                data = analyze(self.read(trivy(result(*entries))))
+                self.assertEqual(data["total"], len(entries))
+                self.assertEqual(data["summary"]["critical"], 1)
+                self.assertEqual(data["summary"]["low"], len(entries) - 1)
+                critical, = [f for f in data["findings"] if f["severity"] == "critical"]
+                observation, = critical["observations"]
+                self.assertEqual(observation["details"]["CVSS"],
+                                 {"synthetic": {"V3Score": Decimal("9.1")}})
+                self.assertEqual(observation["details"]["CweIDs"], NO_ID["CweIDs"])
+
+    def test_inventory_metadata(self):
+        package = {"Name": "synthetic/pkg", "Version": "1.0"}
+        license_info = {"PkgName": "synthetic/pkg", "Severity": "HIGH", "Name": "test"}
+        identity = {"PkgName": "synthetic/pkg", "InstalledVersion": "1.0"}
+        for fields in (dict(Packages=[package]), dict(Licenses=[license_info]),
+                       dict(Packages=[dict(package, Custom=NO_ID)]),
+                       dict(Packages=[identity]),
+                       dict(CustomResources=[dict(identity, CweIDs=[])])):
+            with self.subTest(section=fields):
+                self.assertFalse(self.read(trivy(dict(result(), **fields))))
+
+    def test_inventory_rejects_later_result_before_publication(self):
+        self.write(trivy(result(LOW), dict(result(), Packages=[NO_ID])))
+        proc = self.cli()
+        self.assertEqual(proc.returncode, 2)
+        self.assertFalse(proc.stdout)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(list(self.root.glob(".dss-*")))
 
     def test_decimal_preservation(self):
         raw = (b'{"Results":[{"Vulnerabilities":[{"PkgName":"p","Custom":'
