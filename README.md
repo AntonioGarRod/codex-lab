@@ -1,16 +1,28 @@
 # Drupal Security Scanner · codex-lab
 
-Version 0.1.3 is a candidate for targeted review. It summarizes existing
+Version 0.1.4 is a review candidate. It summarizes existing
 Composer Audit and Trivy JSON for Drupal projects offline. It neither runs
-scanners nor looks up advisories. The accepted profiles have synthetic test
-coverage only. Official producer compatibility remains unverified.
+scanners nor looks up advisories.
+
+## Producer profiles
+
+| Producer | Verified project input | Scope |
+|---|---|---|
+| Composer 2.11.3 on PHP 8.5.13 | Audit JSON with package-keyed advisory arrays | Nullable CVE and severity, multiple sources, empty abandoned, filter and cooldown sections |
+| Trivy 0.77.0 | Schema 2 repository report with a Composer lock target | Client metadata, package inventory, installed and fixed versions, fingerprints and CVSS evidence |
+
+Both reports from one Drupal project were processed separately and together.
+All 238 vulnerability observations were preserved. The 90 shared package and
+CVE pairs stayed separate because Composer omitted the installed version.
+This count does not measure distinct CVEs. Other versions, modes and policy
+results may differ. See the [verification record](docs/roadmap.md#014-compatibility-verification)
+and [profile decisions](docs/architecture.md#supported-input-profiles).
 
 ## Installation
 
 Use a local checkout, Linux, Python 3.12+ and a trusted local filesystem with
 hard-link support. Run from the repository root. Only the standard library
-is required. Local validation used CPython 3.12.14 and 3.13.5. The CI matrix
-also targets 3.14, which was unavailable locally.
+is required. Local validation used CPython 3.12.14, 3.13.5 and 3.14.10.
 
 ```sh
 python3.12 -B -m drupal_scanner --help
@@ -54,6 +66,13 @@ failure after publication returns 2 with "destination already published".
 Check that file before retrying. Input errors identify the report by its
 one-based position, keeping paths out of diagnostics.
 
+The CLI also reports counts for nonempty abandonment, license and legacy
+secret metadata outside the vulnerability totals and JSON export. Review
+the original reports and producer exit statuses for policy decisions.
+Nonempty Composer filter or cooldown results, ignored advisories, unreachable
+repositories and unsupported Trivy security findings fail before publication.
+Never remove sections from an input to make it pass.
+
 ## Consuming schema 2
 
 Read `total` for findings, `occurrences` for affected locations and
@@ -65,6 +84,8 @@ Identity tokens now include an authority. Preserve the full namespace,
 authority and value triple. Raw observations retain unknown markers.
 Unknown targets each count separately. Accepted JSON numbers keep their
 mathematical value. Use a decimal-aware parser for evidence.
+Trivy fingerprints are retained in `observations[].details.Fingerprint`.
+They do not change matching. The export remains at schema 2.
 
 ## Resource limits
 

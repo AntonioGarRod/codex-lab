@@ -1,0 +1,36 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {"Version": "0.77.0"},
+  "ArtifactType": "repository",
+  "Metadata": {"Branch": "example"},
+  "Results": [
+    {
+      "Target": "composer.lock",
+      "Class": "lang-pkgs",
+      "Type": "composer",
+      "Packages": [
+        {
+          "Name": "example/extension",
+          "Identifier": {"PURL": "pkg:composer/example/extension@9.8.7", "UID": "abcdef0123456789"},
+          "Version": "9.8.7",
+          "Licenses": ["Example"]
+        }
+      ],
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2099-8765",
+          "PkgName": "example/extension",
+          "PkgIdentifier": {"PURL": "pkg:composer/example/extension@9.8.7", "UID": "abcdef0123456789"},
+          "InstalledVersion": "9.8.7",
+          "FixedVersion": "9.8.8",
+          "Status": "fixed",
+          "SeveritySource": "issuer-1",
+          "DataSource": {"ID": "issuer-1", "Name": "Example", "URL": "https://example.invalid/db"},
+          "Fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "Severity": "HIGH",
+          "CVSS": {"issuer-1": {"V40Score": 8.4}, "issuer-2": {"V3Score": 7.6}}
+        }
+      ]
+    }
+  ]
+}

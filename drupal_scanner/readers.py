@@ -11,11 +11,14 @@ from .models import Limits, Observation, Source, known
 
 @dataclass
 class Budget:
-    """Shared across all reports in one invocation."""
+    """Shared limits and counts across all reports in one invocation."""
 
     limits: Limits = Limits()
     consumed: int = 0
     count: int = 0
+    abandoned: int = 0
+    licenses: int = 0
+    secret_descriptors: int = 0
 
     def read(self, path):
         flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY
@@ -67,9 +70,10 @@ def records(value, name):
     return value
 
 
-def check_keys(record, supported):
+def check_keys(record, supported, context):
+    # Context is a fixed label. Never echo user-controlled keys.
     if not record.keys() <= supported:
-        raise ValueError("unsupported field")
+        raise ValueError(f"unsupported field in {context}")
 
 
 COMPOSER_FIELDS = {"advisoryId", "cve", "sources", "installedVersion", "severity",
@@ -81,20 +85,31 @@ TRIVY_DETAILS = {
     "PkgID", "PkgPath", "PkgIdentifier", "Status", "Layer", "SeveritySource",
     "PrimaryURL", "DataSource", "Title", "Description", "References", "CVSS",
     "VendorSeverity", "CweIDs", "PublishedDate", "LastModifiedDate", "Custom",
-    "VendorIDs", "VulnID", "PkgData", "Vulnerability", "VendorCVSS",
+    "VendorIDs", "VulnID", "PkgData", "Vulnerability", "VendorCVSS", "Fingerprint",
 }
 
 
-def details(item, normalized, extras):
-    check_keys(item, normalized | extras)
+def details(item, normalized, extras, context):
+    check_keys(item, normalized | extras, context)
     properties = {key: value for key, value in item.items() if key in extras}
     return "".join(encode(properties)) if properties else "{}"
 
 
-def composer(data, project, path):
-    check_keys(data, {"advisories", "abandoned", "ignored-advisories"})
-    if data.get("ignored-advisories", []) not in ([], {}):
-        raise ValueError("unsupported nonempty ignored-advisories")
+def composer(data, project, path, budget=None):
+    check_keys(data, {"advisories", "abandoned", "ignored-advisories", "filter",
+                      "cooldown", "unreachable-repositories"}, "Composer root")
+    # PHP serializes empty package maps as []. A populated map can independently
+    # fail an audit, even when there are no active vulnerability advisories.
+    for key in ("filter", "cooldown", "ignored-advisories"):
+        section = data.get(key, [])
+        if section == []:
+            continue
+        if not isinstance(section, dict):
+            raise ValueError(f"invalid Composer {key} package map")
+        if section:
+            raise ValueError(f"unsupported nonempty Composer {key} section")
+    if data.get("unreachable-repositories", []) != []:
+        raise ValueError("unsupported Composer unreachable-repositories section")
     abandoned = data.get("abandoned", [])
     if isinstance(abandoned, dict):
         valid = not ({"advisoryId", "cve", "VulnerabilityID"} & abandoned.keys()) and all(
@@ -105,6 +120,8 @@ def composer(data, project, path):
             isinstance(name, str) and name.strip() for name in abandoned)
     if not valid:
         raise ValueError("invalid Composer abandoned section")
+    if budget is not None:
+        budget.abandoned += len(abandoned)
     groups = data["advisories"]
     if groups == []:
         return
@@ -114,7 +131,7 @@ def composer(data, project, path):
         if not package.strip():
             raise ValueError("empty package name")
         for item in records(entries, "Composer advisories"):
-            extra = details(item, COMPOSER_FIELDS, COMPOSER_DETAILS)
+            extra = details(item, COMPOSER_FIELDS, COMPOSER_DETAILS, "Composer advisory")
             title = field(item, "title")
             name = field(item, "packageName")
             if name and name != package:
@@ -122,7 +139,7 @@ def composer(data, project, path):
             advisory, cve = field(item, "advisoryId"), field(item, "cve")
             sources = []
             for source in records(item.get("sources", []), "sources"):
-                check_keys(source, {"name", "remoteId"})
+                check_keys(source, {"name", "remoteId"}, "Composer source")
                 remote = field(source, "remoteId")
                 if not remote:
                     raise ValueError("missing source remoteId")
@@ -145,7 +162,8 @@ def composer(data, project, path):
 def check_inventory(item, section):
     # Inspect record boundaries only. Free-form nested metadata may mention IDs.
     package_evidence = (section == "Packages" and "PkgName" in item
-                        and "InstalledVersion" in item and ("CVSS" in item or "CweIDs" in item))
+                        and "InstalledVersion" in item
+                        and not item.keys().isdisjoint(("CVSS", "CweIDs", "Fingerprint", "Severity")))
     if ("VulnerabilityID" in item or "advisoryId" in item
             or item.get("Vulnerabilities") not in (None, [])
             or ("PkgName" in item and "FixedVersion" in item)
@@ -153,9 +171,70 @@ def check_inventory(item, section):
         raise ValueError("misplaced vulnerability record in Trivy auxiliary section")
 
 
-def trivy(data, project, path):
+def trivy_metadata(info, context, text_keys, other_keys=()):
+    if not isinstance(info, dict):
+        raise ValueError(f"expected an object for {context}")
+    check_keys(info, text_keys.union(other_keys), context)
+    for key in text_keys & info.keys():
+        if not isinstance(info[key], str) or not info[key].strip():
+            raise ValueError(f"expected nonblank text in {context}")
+
+
+def check_trivy_producer(info):
+    trivy_metadata(info, "Trivy producer", {"Version"}, {"Server"})
+    if "Server" not in info:
+        return
+    server = info["Server"]
+    trivy_metadata(server, "Trivy server", {"Version"},
+                   {"VulnerabilityDB", "JavaDB", "CheckBundle"})
+    for key in ("VulnerabilityDB", "JavaDB"):
+        db = server.get(key)
+        if db is not None:
+            trivy_metadata(db, "Trivy database", {"NextUpdate", "UpdatedAt", "DownloadedAt"},
+                           {"Version"})
+            if "Version" in db and (type(db["Version"]) is not int or db["Version"] < 0):
+                raise ValueError("invalid Trivy database version")
+    if server.get("CheckBundle") is not None:
+        trivy_metadata(server["CheckBundle"], "Trivy check bundle", {"Digest", "DownloadedAt"})
+
+
+def check_trivy_sections(result, budget):
+    for key in ("Misconfigurations", "ExperimentalModifiedFindings", "CryptoFindings",
+                "CryptoAssets"):
+        if result.get(key) not in (None, []):
+            raise ValueError(f"unsupported Trivy {key} section")
+    for key in ("Packages", "Secrets", "Licenses", "CustomResources"):
+        if result.get(key) is not None:
+            for item in records(result[key], key):
+                check_inventory(item, key)
+                if key == "Licenses":
+                    budget.licenses += 1
+                elif key == "Secrets":
+                    # Legacy descriptive metadata only. Never export secret matches.
+                    if not item or not item.keys() <= {"Title", "Severity"}:
+                        raise ValueError("unsupported Trivy Secrets findings")
+                    for label in ("Title", "Severity"):
+                        field(item, label)
+                    budget.secret_descriptors += 1
+    summary = result.get("MisconfSummary")
+    if summary is not None:
+        if not isinstance(summary, dict):
+            raise ValueError("invalid Trivy MisconfSummary")
+        check_inventory(summary, "MisconfSummary")
+        check_keys(summary, {"Successes", "Failures"}, "Trivy MisconfSummary")
+        if any(type(n) is not int or n < 0 for n in summary.values()):
+            raise ValueError("invalid Trivy MisconfSummary counts")
+        if summary.get("Failures"):
+            raise ValueError("unsupported Trivy MisconfSummary failures")
+
+
+def trivy(data, project, path, budget=None):
+    budget = budget or Budget()
     check_keys(data, {"SchemaVersion", "Results", "ArtifactName", "ArtifactType",
-                      "ArtifactID", "CreatedAt", "Metadata", "ReportID", "BOM"})
+                      "ArtifactID", "CreatedAt", "Metadata", "ReportID", "BOM", "Trivy"},
+               "Trivy root")
+    if "Trivy" in data:
+        check_trivy_producer(data["Trivy"])
     if not isinstance(data.get("Metadata", {}), dict):
         raise ValueError("invalid Trivy Metadata")
     if data.get("BOM") is not None and not isinstance(data["BOM"], dict):
@@ -168,30 +247,23 @@ def trivy(data, project, path):
     for result in records(data["Results"], "Results"):
         check_keys(result, {"Target", "Type", "Class", "Vulnerabilities", "Packages",
                             "Misconfigurations", "MisconfSummary", "Secrets", "Licenses",
-                            "CustomResources", "ExperimentalModifiedFindings"})
+                            "CustomResources", "ExperimentalModifiedFindings",
+                            "CryptoFindings", "CryptoAssets"}, "Trivy result")
         target = field(result, "Target")
         kind = field(result, "Type")
         category = field(result, "Class")
         if category not in (None, "lang-pkgs", "os-pkgs"):
             raise ValueError("unsupported Trivy package class")
-        for key in ("Packages", "Misconfigurations", "Secrets", "Licenses", "CustomResources"):
-            if result.get(key) is not None:
-                for item in records(result[key], key):
-                    check_inventory(item, key)
-        summary = result.get("MisconfSummary")
-        if summary is not None:
-            if not isinstance(summary, dict):
-                raise ValueError("invalid Trivy MisconfSummary")
-            check_inventory(summary, "MisconfSummary")
-        if result.get("ExperimentalModifiedFindings") not in (None, []):
-            raise ValueError("unsupported modified findings")
+        check_trivy_sections(result, budget)
         entries = result.get("Vulnerabilities")
         if entries is None:
             if not (known(target) and known(kind) and category):
                 raise ValueError("incomplete or unsupported Trivy result")
             continue
         for item in records(entries, "Vulnerabilities"):
-            extra = details(item, TRIVY_FIELDS, TRIVY_DETAILS)
+            extra = details(item, TRIVY_FIELDS, TRIVY_DETAILS, "Trivy vulnerability")
+            if "Fingerprint" in item and field(item, "Fingerprint") is None:
+                raise ValueError("invalid Trivy vulnerability Fingerprint")
             provider = item.get("DataSource")
             if provider is not None and not isinstance(provider, dict):
                 raise ValueError("invalid Trivy DataSource")
@@ -240,10 +312,15 @@ def read_report(project, path, budget=None):
         budget.validate(data)
         matches = [reader for key, reader in READERS.items()
                    if isinstance(data, dict) and key in data]
+        if not matches and isinstance(data, dict):
+            if data.keys() & {"filter", "cooldown", "ignored-advisories", "abandoned"}:
+                raise ValueError("missing Composer advisories section")
+            if "Trivy" in data:
+                raise ValueError("missing Trivy Results section")
         if len(matches) != 1:
             raise ValueError("unsupported or ambiguous report format")
         rows = []
-        for row in matches[0](data, project, str(path)):
+        for row in matches[0](data, project, str(path), budget):
             budget.count += 1
             if budget.count > budget.limits.observations:
                 raise ValueError("observation limit exceeded")

@@ -71,6 +71,9 @@ def main(argv=None):
         print(f"  {level:10} {count}")
     quality = result["severity_quality"]
     print("Severity quality: " + " ".join(f"{key}={n}" for key, n in quality.items()))
+    if budget.abandoned or budget.licenses or budget.secret_descriptors:
+        print(f"Outside vulnerability totals and export: abandoned={budget.abandoned} "
+              f"licenses={budget.licenses} secret_descriptors={budget.secret_descriptors}")
 
 
 if __name__ == "__main__":

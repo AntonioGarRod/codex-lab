@@ -1,5 +1,57 @@
 # Roadmap
 
+## 0.1.4 compatibility verification
+
+The 0.1.3 reader at `0c79aea` returned code 2 with "unsupported field"
+on both original reports and the three upstream examples below. Its root
+allowlists excluded Composer `filter` and `cooldown` and the Trivy `Trivy`
+object. Its vulnerability allowlist excluded all 90 `Fingerprint` fields.
+No other incompatible fields or types were found in the two reports.
+See the [decision table](architecture.md#supported-input-profiles).
+
+| Input tested | Raw vulnerability records | Exported observations | Findings | Other data |
+|---|---:|---:|---:|---|
+| Project Composer 2.11.3 on PHP 8.5.13 | 148 | 148 | 148 | 25 packages, 272 sources, empty abandoned, filter and cooldown arrays |
+| Project Trivy 0.77.0 | 90 | 90 | 90 | One Composer target, 96 inventory entries and 90 fingerprints |
+| Both project reports together | 238 | 238 | 238 | 30 missing and 14 explicitly unknown severities |
+| Reduced project fixtures together | 2 | 2 | 2 | One shared package and CVE with different ratings |
+| [Composer 2.11.3 audit test output](https://github.com/composer/composer/blob/2.11.3/tests/Composer/Test/Advisory/AuditorTest.php#L374-L382) | 0 | 0 | 0 | Two abandoned packages and empty filter and cooldown maps |
+| [Trivy 0.77.0 Composer lock fixture](https://github.com/aquasecurity/trivy/blob/v0.77.0/integration/testdata/composer.lock.json.golden) | 1 | 1 | 1 | Two inventory entries |
+| [Trivy 0.77.0 Composer vendor fixture](https://github.com/aquasecurity/trivy/blob/v0.77.0/integration/testdata/composer.vendor.json.golden) | 1 | 1 | 1 | Three inventory entries |
+| All three upstream examples together | 2 | 2 | 2 | Distinct composer and composer-vendor ecosystems |
+| Both synthetic profile fixtures together | 2 | 2 | 2 | The Composer advisory has no installed version |
+
+The upstream Trivy fixtures declare the client version as `dev`. Their
+source tag identifies the test suite. These examples do not establish that
+the released binaries processed a particular project. See the producer
+documentation for [Composer policies](https://github.com/composer/composer/blob/2.11.3/doc/06-config.md#policy)
+and [Trivy JSON](https://github.com/aquasecurity/trivy/blob/v0.77.0/docs/guide/configuration/reporting.md#json).
+
+CPython 3.12.14, 3.13.5 and 3.14.10 each passed 105 repository tests and the 22
+original external checks. Run `python3.12 -B -m unittest -v tests.test_profiles`
+for the 14 new tests. The two `*-project.json` fixtures retain the structure
+of one shared advisory with replacement values. The version-named fixtures
+cover additional synthetic cases.
+
+### Project verification
+
+The original JSON files were supplied for offline validation. The Trivy
+version is in the report. The integration environment supplied the Composer
+and PHP versions. No producer was run as part of this check.
+
+The input and output multisets agreed on tool, package, version, identifiers,
+sources, target, severity and details. Reversing reports and records and
+varying the hash seed preserved the export bytes at stable input paths.
+Rejecting a later malformed report left existing destinations untouched and
+created no partial output.
+
+All 90 Trivy package and CVE pairs also occurred in Composer. Only Trivy
+supplied installed versions. The matching rules keep these observations
+in different version scopes. Among the shared pairs, 56 ratings agreed,
+20 differed and 14 Trivy ratings were explicitly unknown. Finding counts
+therefore describe the available evidence and cannot be used as a count
+of distinct CVEs. Verification covers these profiles on one project.
+
 ## 0.1.3 targeted verification
 
 The final review of `8f0e39af19149851aaedce87b81b6a546b3e3d8d` found
@@ -87,9 +139,9 @@ new export or temporary file. The post-link case retains its complete export.
 
 ## Outstanding verification
 
-- Independently verify the FINAL-001 fix and its inventory and license controls.
-- Validate the documented profiles against authorized, sanitized producer
-  examples before claiming compatibility with any official release.
+- Review the 0.1.4 profile changes independently and check CI on publication.
+- Validate additional producer versions and modes separately before extending
+  the compatibility matrix.
 - Measure deployment-specific memory and disk use with representative
   report shapes. Consider streaming only if those measurements justify it.
 - Recheck the [schema migration](architecture.md#migration-from-schema-1)

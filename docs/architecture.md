@@ -8,21 +8,28 @@ document after all inputs pass. No component fetches advisory data.
 
 ## Supported input profiles
 
-These profiles describe synthetic fixtures and regressions. They do not
-establish official compatibility with any Composer or Trivy release.
+The [verification record](roadmap.md#014-compatibility-verification)
+distinguishes upstream test data, synthetic inputs and verified project reports.
+Validation depends on the structure and types of the report. Version strings
+do not bypass validation.
 
 | Input | Accepted | Rejected |
 |---|---|---|
 | Envelope | One UTF-8 object with exactly one of `advisories` or `Results` | Duplicate keys at any depth, ambiguous roots, unknown structural keys, unpaired surrogates, non-finite numbers |
-| Composer Audit | Package map of object arrays, empty map or empty array | Indexed objects in place of arrays, package name conflicts, nonempty `ignored-advisories` |
+| Composer Audit | Required `advisories` package map of object arrays, empty map or empty array | Missing advisory scan, indexed objects in place of arrays, package name conflicts |
+| Composer `filter`, `cooldown`, `ignored-advisories` | Omitted, `[]` or empty package map `{}` | Null, scalar, nonempty array or any populated map |
+| Composer `unreachable-repositories` | Omitted or `[]` | Nonempty or malformed section |
 | Composer advisory | At least one ID, source, affected range or title. Every source needs `remoteId` | Empty records, unknown keys, invalid normalized types |
 | Composer `abandoned` | Array of nonblank package names or a map to replacement strings or null | Advisory arrays, object records or a map with reserved advisory ID keys |
-| Trivy | `Results` array with integer `SchemaVersion` 2 or no version | Other explicit schema versions, unsupported classes, nonempty modified findings |
+| Trivy | `Results` array with integer `SchemaVersion` 2 or no version | Missing results, other explicit schema versions, unsupported classes |
+| Trivy producer | Optional `Trivy` object with optional nonblank `Version` and optional `Server` object | Null objects, invalid versions or unexpected keys |
 | Trivy result | Explicit vulnerability array, including empty. Absent or null array only with known target, type and package class | Incomplete implicit empty results, entries without both package and ID information |
-| Trivy vulnerability | At least one of `PkgName`, `VulnerabilityID`. Optional `DataSource` object or null | Non-object records, malformed text fields or provider IDs |
-| Trivy inventories | Arrays of objects or null for Packages, Secrets, Misconfigurations, Licenses and CustomResources | Direct vulnerability identifiers, nonempty embedded Vulnerabilities or PkgName with FixedVersion at a record boundary |
-| Trivy `Packages` only | Ordinary inventory entries, including nested free-form metadata | An entry with direct keys `PkgName`, `InstalledVersion` and either `CVSS` or `CweIDs`, even without `VulnerabilityID` |
-| Other metadata | Metadata object, optional BOM and MisconfSummary objects or null | Invalid container types, misplaced records in MisconfSummary |
+| Trivy vulnerability | At least one of `PkgName`, `VulnerabilityID`. Optional `DataSource` object or null. Optional nonblank string `Fingerprint` | Non-object records, malformed text fields or provider IDs, explicit null fingerprint |
+| Trivy inventories | Arrays of objects or null for Packages, Licenses and CustomResources | Direct vulnerability identifiers, nonempty embedded Vulnerabilities or PkgName with FixedVersion at a record boundary |
+| Trivy `Packages` only | Ordinary inventory entries, including nested free-form metadata | Direct keys `PkgName`, `InstalledVersion` and any of `CVSS`, `CweIDs`, `Fingerprint` or `Severity` together |
+| Trivy `Secrets` | Omitted, null, empty array or legacy descriptors limited to Title and Severity | Actual matches, rule IDs, code and other finding fields |
+| Trivy Misconfigurations, ExperimentalModifiedFindings, CryptoFindings and CryptoAssets | Omitted, null or empty array | Populated or malformed sections |
+| Other metadata | Metadata object, optional BOM and MisconfSummary objects or null | Invalid containers, unexpected summary fields, negative or noninteger counts, positive Failures |
 
 Trivy package classes are `lang-pkgs` and `os-pkgs`. Missing class is
 distinct from a known class. Normalized text is nonblank when supplied.
@@ -30,6 +37,55 @@ The field allowlists in `readers.py` specify the accepted extra fields.
 Nested free-form metadata can mention identifiers. The reader does not
 search arbitrary text or nested metadata for findings. An otherwise valid
 empty report cannot prove that the producer completed a scan.
+
+### Producer semantics
+
+[Composer 2.11.3](https://github.com/composer/composer/blob/2.11.3/src/Composer/Advisory/Auditor.php#L119-L187)
+can omit `advisories` when auditing is disabled. A missing section cannot
+establish that a scan found zero advisories. PHP serializes an empty package
+map as `[]`. The reader also accepts an empty object for that map.
+
+- [Filter matches](https://github.com/composer/composer/blob/2.11.3/src/Composer/FilterList/FilterListEntry.php#L22-L75)
+  group lists of package constraints by package, including malware and
+  custom policy matches. The policy determines whether the audit fails.
+- [Cooldown entries](https://github.com/composer/composer/blob/2.11.3/src/Composer/Advisory/CooldownAuditor.php#L43-L84)
+  identify installed versions still within a configured waiting period.
+  Entries include version, release date, remaining time and date source.
+  Neither policy maps to an active vulnerability. Populated sections fail
+  as a whole, including malformed entries. No policy verdict is inferred.
+- [Full advisories](https://github.com/composer/composer/blob/2.11.3/src/Composer/Advisory/SecurityAdvisory.php#L24-L69)
+  may have null CVE, link or severity. The reader never infers an installed
+  version from the affected range.
+
+[Trivy 0.77.0](https://github.com/aquasecurity/trivy/blob/v0.77.0/pkg/types/report.go#L13-L40)
+describes the client version separately from the input schema. Optional
+[server information](https://github.com/aquasecurity/trivy/blob/v0.77.0/pkg/types/version.go#L10-L31)
+can contain a text version and nullable VulnerabilityDB, JavaDB or CheckBundle
+objects. Database versions are nonnegative integers. Timestamps and digests
+are checked as nonblank strings. Producer metadata stays in the source report.
+
+The [vulnerability definition](https://github.com/aquasecurity/trivy/blob/v0.77.0/pkg/types/vulnerability.go#L8-L35)
+uses an optional fingerprint derived from artifact, target, package ID and
+vulnerability ID. Preserve it in `details` without using it for matching.
+Missing or null FixedVersion and Severity remain absent. Supplied blank
+normalized strings remain invalid. A fingerprint alone cannot identify a
+vulnerability. Unsupported fields produce a static error naming the producer
+and structure without printing input keys or values.
+
+The verified repository profile contains one `lang-pkgs` result of type
+`composer`. Its `Packages` inventory describes dependencies. Only records in
+`Vulnerabilities` create observations. Preserve vendor IDs, provider data,
+CVSS v3 and v4 values, references and fingerprints in observation details
+when supplied. An omitted `SeveritySource` or `CVSS` does not suppress a
+record. Composer null severity counts as missing. Trivy `UNKNOWN` counts
+as an explicit unknown. Preserve each producer's own rating.
+
+Schema 2 covers vulnerabilities only. The CLI reports separate counts of
+abandoned packages, licenses and legacy secret descriptors when present.
+Python callers can pass a shared `Budget` to `read_report` for these counts.
+Keep the originals for inventory and policy review. The reader rejects actual
+[secret findings](https://github.com/aquasecurity/trivy/blob/v0.77.0/pkg/fanal/types/secret.go#L10-L24)
+and unsupported security results before publishing any file.
 
 ## Identity decisions
 

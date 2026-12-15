@@ -36,6 +36,26 @@ Handled CLI errors are limited to 1,024 ASCII bytes including the newline.
 They omit input paths, external keys, package names and raw arguments.
 Report numbers start at one. File errors use symbolic error codes.
 The limit excludes help text and operating-system diagnostics.
+Unsupported-field diagnostics use fixed producer and structural labels.
+Unknown property names can themselves contain secrets or control characters.
+
+## Importing producer reports
+
+Treat versions, fingerprints and source metadata as unverified claims.
+Keep originals and generated JSON outside the checkout. Restrict access to
+both, including logs from producers. Trivy fingerprints may correlate
+observations across reports. The scanner never queries a producer service.
+Repository metadata can include author names, URLs and commit messages.
+It stays in the source report. Exported observations still include advisory
+links, package names, source identifiers, input paths and target names.
+Use reduced fixtures with replacement values for regression tests.
+
+Vulnerability counts cover only the supported active records. Keep producer
+exit codes and inspect the original policy and inventory results separately.
+Nonempty Composer policy matches can fail an audit even with zero advisories.
+The reader rejects them, ignored advisories, unreachable repositories and
+unsupported Trivy security findings before any export. Never strip sections
+to obtain a successful run. See the [input contract](docs/architecture.md#supported-input-profiles).
 
 Issuer fields describe producer claims. They are never dereferenced or
 authenticated. A valid report cannot establish scan completeness. Treat

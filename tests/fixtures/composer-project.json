@@ -1,0 +1,24 @@
+{
+  "advisories": {
+    "example/extension": [
+      {
+        "advisoryId": "PKSA-1234-abcd-efgh",
+        "packageName": "example/extension",
+        "affectedVersions": "<9.8.8",
+        "title": "Example advisory",
+        "cve": "CVE-2099-8765",
+        "link": "https://example.invalid/advisory",
+        "reportedAt": "2025-01-01T12:00:00+00:00",
+        "sources": [
+          {"name": "issuer-1", "remoteId": "EXAMPLE-1"},
+          {"name": "issuer-2", "remoteId": "EXAMPLE-2"},
+          {"name": "issuer-3", "remoteId": "EXAMPLE-3"}
+        ],
+        "severity": "medium"
+      }
+    ]
+  },
+  "abandoned": [],
+  "filter": [],
+  "cooldown": []
+}

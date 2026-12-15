@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.4 — Unreleased candidate
+
+- Accept empty Composer Audit `filter` and `cooldown` package maps. Reject
+  nonempty policy matches, ignored advisories and unreachable repositories.
+- Validate Trivy client and server metadata. Preserve `Fingerprint` as
+  observation evidence. Keep schema 2 and the existing identity rules.
+- Reject unsupported security findings and additional misplaced records in
+  package inventories before publication. Report ancillary metadata counts
+  separately on the CLI.
+- Identify the producer and structure for unsupported fields using fixed
+  diagnostic labels. Keep the 1,024-byte error limit.
+- Verify one project's Composer 2.11.3 (PHP 8.5.13) and Trivy 0.77.0 reports
+  individually and together. Add reduced, anonymized regression inputs
+  alongside synthetic cases and keep the original reports outside Git.
+
 ## 0.1.3 — Unreleased candidate
 
 - Fix FINAL-001. Reject a Trivy `Packages` entry containing `PkgName`,
