@@ -1,0 +1,16 @@
+{
+  "advisories": {
+    "drupal/example": [
+      {
+        "packageName": "drupal/example",
+        "advisoryId": "PKSA-demo-0001",
+        "affectedVersions": "<2.0.1",
+        "severity": "moderate",
+        "cve": "CVE-2099-10001",
+        "sources": [{"name": "Example", "remoteId": "DEMO-1"}]
+      }
+    ],
+    "drupal/sample": [{"advisoryId": "PKSA-demo-0002", "cve": null}]
+  },
+  "abandoned": []
+}

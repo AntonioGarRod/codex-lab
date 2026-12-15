@@ -1,0 +1,26 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {"Version": "0.77.0"},
+  "ArtifactType": "filesystem",
+  "Results": [
+    {
+      "Target": "composer.lock",
+      "Class": "lang-pkgs",
+      "Type": "composer",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2099-1111",
+          "PkgID": "demo/module@1.2.0",
+          "PkgName": "demo/module",
+          "InstalledVersion": "1.2.0",
+          "Status": "affected",
+          "DataSource": {"ID": "example", "Name": "Example"},
+          "Fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "Severity": "HIGH",
+          "CVSS": {"example": {"V3Score": 7.5}},
+          "CweIDs": ["CWE-20"]
+        }
+      ]
+    }
+  ]
+}
